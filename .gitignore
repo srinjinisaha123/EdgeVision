@@ -10,3 +10,5 @@ edge_env/
 
 # Video Files
 *.mp4
+incidents/
+edgevision_telematics.db

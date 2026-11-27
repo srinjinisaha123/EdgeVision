@@ -1,3 +1,4 @@
+import os
 import cv2
 import mediapipe as mp
 import math
@@ -5,48 +6,74 @@ import threading
 import time
 import pyttsx3
 import sqlite3
+import numpy as np
+from collections import deque
 from datetime import datetime
 from ultralytics import YOLO
 
-# 1. Shared Global Variables
+# 1. Shared Global Variables & Config
+INCIDENTS_DIR = "incidents"
 latest_frames = {"dms": None, "adas": None}
 safety_status = {
     "drowsy": False,
     "yawning": False,
     "distracted": False,
     "distraction_type": "FORWARD",
-    "collision_warning": False
+    "collision_warning": False,
+    "collision_reason": ""
 }
 running = True
 
-# --- MODULE 0: EDGE DATABASE ENGINE ---
+# --- MODULE 0: EDGE DATABASE & SNAPSHOT ENGINE (PHASE 4) ---
 def init_db():
-    """Creates a local SQLite database file to act as the vehicle's black box."""
+    """Creates the incidents folder and SQLite telematics black box."""
+    os.makedirs(INCIDENTS_DIR, exist_ok=True)
     conn = sqlite3.connect("edgevision_telematics.db")
     c = conn.cursor()
     c.execute('''CREATE TABLE IF NOT EXISTS safety_logs 
                  (id INTEGER PRIMARY KEY AUTOINCREMENT, 
                   timestamp TEXT, 
                   event_type TEXT, 
-                  details TEXT)''')
+                  details TEXT,
+                  snapshot_path TEXT)''')
+    # Auto-migrate existing databases created before Phase 4
+    try:
+        c.execute("ALTER TABLE safety_logs ADD COLUMN snapshot_path TEXT DEFAULT ''")
+    except sqlite3.OperationalError:
+        pass
     conn.commit()
     conn.close()
 
-def log_alert(event_type, details):
-    """Saves a safety violation timestamp into the database cleanly."""
+def save_snapshot(feed_key, event_type):
+    """Saves the latest annotated frame from DMS or ADAS as a .jpg evidence file."""
+    frame = latest_frames.get(feed_key)
+    if frame is None:
+        return ""
+    try:
+        os.makedirs(INCIDENTS_DIR, exist_ok=True)
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        filename = f"{event_type.lower()}_{ts}.jpg"
+        filepath = os.path.join(INCIDENTS_DIR, filename)
+        cv2.imwrite(filepath, frame.copy())
+        return filepath
+    except Exception:
+        return ""
+
+def log_alert(event_type, details, snapshot_path=""):
+    """Saves a safety violation timestamp and evidence path into SQLite."""
     try:
         conn = sqlite3.connect("edgevision_telematics.db")
         c = conn.cursor()
         c.execute(
-            "INSERT INTO safety_logs (timestamp, event_type, details) VALUES (?, ?, ?)",
-            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), event_type, details)
+            "INSERT INTO safety_logs (timestamp, event_type, details, snapshot_path) VALUES (?, ?, ?, ?)",
+            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), event_type, details, snapshot_path)
         )
         conn.commit()
         conn.close()
     except Exception:
         pass
 
-# --- MODULE 1: DRIVER MONITORING THREAD ---
+# --- MODULE 1: DRIVER MONITORING THREAD (PHASE 2) ---
 def dms_worker():
     global latest_frames, safety_status, running
 
@@ -152,7 +179,7 @@ def dms_worker():
             head_color = (0, 255, 0) if head_status == "FORWARD" else (0, 0, 255)
             cv2.putText(frame, f"Head: {head_status}", (20, 95), cv2.FONT_HERSHEY_SIMPLEX, 0.75, head_color, 2)
 
-            # Stacked Active Warnings (prevents text overlap)
+            # Stacked Active Warnings
             alert_y = 140
             if safety_status["drowsy"]:
                 cv2.putText(frame, "DROWSY!", (20, alert_y), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 255), 3)
@@ -163,7 +190,6 @@ def dms_worker():
             if safety_status["distracted"]:
                 cv2.putText(frame, f"DISTRACTED ({head_status})!", (20, alert_y), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 3)
         else:
-            # Reset alerts cleanly if no face is visible
             closed_frames = 0
             yawn_frames = 0
             distracted_frames = 0
@@ -176,39 +202,96 @@ def dms_worker():
 
     cap.release()
 
-# --- MODULE 2: ROAD AWARENESS THREAD ---
+# --- MODULE 2: ROAD AWARENESS THREAD (PHASE 3) ---
 def adas_worker():
     global latest_frames, safety_status, running
 
     model = YOLO('yolo11n.pt')
     cap = cv2.VideoCapture('test_video.mp4')
 
+    # Trapezoidal Ego-Lane Danger Zone for 640x480 frame
+    roi_polygon = np.array([
+        [80, 480],   # Bottom-left
+        [240, 260],  # Top-left
+        [400, 260],  # Top-right
+        [560, 480]   # Bottom-right
+    ], np.int32)
+
+    PROXIMITY_AREA_THRESHOLD = 18000
+    MIN_TRACK_AREA = 7000
+    CLOSURE_RATE_THRESHOLD = 0.25
+    area_history = deque(maxlen=6)
+
     while running and cap.isOpened():
         success, frame = cap.read()
         if not success:
             cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            area_history.clear()
             continue
 
         frame = cv2.resize(frame, (640, 480))
         results = model(frame, classes=[0, 2, 3, 5, 7], conf=0.5, verbose=False)
         annotated_frame = results[0].plot()
 
-        hazard = False
+        max_in_lane_area = 0
+
         for box in results[0].boxes:
-            x1, y1, x2, y2 = box.xyxy[0]
+            x1, y1, x2, y2 = map(int, box.xyxy[0])
+            cx = (x1 + x2) // 2
+            cy = y2
             box_area = (x2 - x1) * (y2 - y1)
-            if box_area > 15000:
+
+            in_lane = cv2.pointPolygonTest(roi_polygon, (cx, cy), False) >= 0
+
+            if in_lane:
+                cv2.circle(annotated_frame, (cx, cy), 6, (0, 0, 255), -1)
+                if box_area > max_in_lane_area:
+                    max_in_lane_area = box_area
+            else:
+                cv2.circle(annotated_frame, (cx, cy), 4, (180, 180, 180), -1)
+
+        hazard = False
+        reason = ""
+        closure_rate = 0.0
+
+        if max_in_lane_area > 0:
+            area_history.append(max_in_lane_area)
+            if len(area_history) >= 4 and area_history[0] >= MIN_TRACK_AREA:
+                closure_rate = (max_in_lane_area - area_history[0]) / float(area_history[0])
+
+            if max_in_lane_area > PROXIMITY_AREA_THRESHOLD:
                 hazard = True
-                cv2.putText(annotated_frame, "COLLISION WARNING!", (20, 50), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 0, 255), 3)
-                break
+                reason = f"Vehicle too close in ego-lane (area: {max_in_lane_area})"
+            elif max_in_lane_area >= MIN_TRACK_AREA and closure_rate >= CLOSURE_RATE_THRESHOLD:
+                hazard = True
+                reason = f"Rapid approach detected in ego-lane (+{int(closure_rate * 100)}% closure)"
+        else:
+            area_history.clear()
+
+        zone_color = (0, 0, 255) if hazard else (0, 255, 0)
+        overlay = annotated_frame.copy()
+        cv2.fillPoly(overlay, [roi_polygon], zone_color)
+        cv2.addWeighted(overlay, 0.2, annotated_frame, 0.8, 0, annotated_frame)
+        cv2.polylines(annotated_frame, [roi_polygon], isClosed=True, color=zone_color, thickness=2)
+
+        lane_label = "Ego-Lane: HAZARD" if hazard else "Ego-Lane: CLEAR"
+        cv2.putText(annotated_frame, lane_label, (20, 35), cv2.FONT_HERSHEY_SIMPLEX, 0.75, zone_color, 2)
+        cv2.putText(annotated_frame, f"Closure Rate: {closure_rate * 100:+.0f}%", (20, 65),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 0), 2)
+
+        if hazard:
+            alert_banner = "RAPID APPROACH!" if "Rapid" in reason else "COLLISION WARNING!"
+            cv2.putText(annotated_frame, alert_banner, (20, 110),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.95, (0, 0, 255), 3)
 
         safety_status["collision_warning"] = hazard
+        safety_status["collision_reason"] = reason
         latest_frames["adas"] = annotated_frame
         time.sleep(0.01)
 
     cap.release()
 
-# --- MODULE 3: AUDIO & TELEMATICS LOGGING THREAD ---
+# --- MODULE 3: AUDIO, SNAPSHOT & TELEMATICS LOGGING THREAD ---
 def speak_utterance(text):
     try:
         engine = pyttsx3.init()
@@ -230,27 +313,32 @@ def audio_worker():
 
         if safety_status["drowsy"] and (current_time - last_alert_time["drowsy"] > COOLDOWN_SECONDS):
             last_alert_time["drowsy"] = current_time
-            print("[ALERT] Driver Drowsy! Logging to database...")
-            log_alert("DRIVER_DROWSINESS", "Critical fatigue detected (EAR < 0.22)")
+            snap = save_snapshot("dms", "DRIVER_DROWSINESS")
+            print("[ALERT] Driver Drowsy! Snapshot saved & logging to database...")
+            log_alert("DRIVER_DROWSINESS", "Critical fatigue detected (EAR < 0.22)", snap)
             threading.Thread(target=speak_utterance, args=("Warning! Driver Drowsy!",), daemon=True).start()
 
         elif safety_status["collision_warning"] and (current_time - last_alert_time["collision"] > COOLDOWN_SECONDS):
             last_alert_time["collision"] = current_time
-            print("[ALERT] Forward Hazard! Logging to database...")
-            log_alert("FORWARD_COLLISION_HAZARD", "Vehicle in immediate forward trajectory")
+            reason = safety_status["collision_reason"] or "Vehicle in immediate forward trajectory"
+            snap = save_snapshot("adas", "FORWARD_COLLISION_HAZARD")
+            print(f"[ALERT] Forward Hazard ({reason})! Snapshot saved & logging...")
+            log_alert("FORWARD_COLLISION_HAZARD", reason, snap)
             threading.Thread(target=speak_utterance, args=("Warning! Forward Hazard!",), daemon=True).start()
 
         elif safety_status["distracted"] and (current_time - last_alert_time["distracted"] > COOLDOWN_SECONDS):
             last_alert_time["distracted"] = current_time
             reason = safety_status["distraction_type"].lower().replace("_", " ")
-            print(f"[ALERT] Driver Distracted ({reason})! Logging to database...")
-            log_alert("DRIVER_DISTRACTION", f"Driver {reason} from road")
+            snap = save_snapshot("dms", "DRIVER_DISTRACTION")
+            print(f"[ALERT] Driver Distracted ({reason})! Snapshot saved & logging...")
+            log_alert("DRIVER_DISTRACTION", f"Driver {reason} from road", snap)
             threading.Thread(target=speak_utterance, args=("Alert! Keep your eyes on the road!",), daemon=True).start()
 
         elif safety_status["yawning"] and (current_time - last_alert_time["yawning"] > COOLDOWN_SECONDS):
             last_alert_time["yawning"] = current_time
-            print("[ALERT] Driver Yawning! Logging to database...")
-            log_alert("DRIVER_YAWN", "Repeated yawning detected (MAR > 0.60)")
+            snap = save_snapshot("dms", "DRIVER_YAWN")
+            print("[ALERT] Driver Yawning! Snapshot saved & logging...")
+            log_alert("DRIVER_YAWN", "Repeated yawning detected (MAR > 0.60)", snap)
             threading.Thread(target=speak_utterance, args=("Warning! Fatigue signs detected. Consider a break.",), daemon=True).start()
 
         time.sleep(0.1)
