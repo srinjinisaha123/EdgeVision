@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EdgeVision — Live Edge AI DMS & ADAS</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0e1117;
+      --card: #161b22;
+      --border: #2a313c;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #ff4b4b;
+      --green: #2ea043;
+      --orange: #d29922;
+      --blue: #58a6ff;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 1280px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 20px; }
+    h1 { margin: 0; font-size: 1.6rem; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    button, .file-label {
+      background: #21262d; color: var(--text); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
+    }
+    button:hover, .file-label:hover { border-color: var(--blue); }
+    button.primary { background: var(--blue); color: #0d1117; border-color: var(--blue); }
+    button.danger { background: rgba(255, 75, 75, 0.15); border-color: var(--accent); color: #ff8080; }
+    input[type="file"] { display: none; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; margin-bottom: 20px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; margin-bottom: 20px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .card h2 { margin: 0 0 12px 0; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; }
+    .canvas-wrap { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 4/3; }
+    canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .status-pill { font-size: 0.78rem; padding: 3px 9px; border-radius: 999px; background: #21262d; color: var(--muted); }
+    .metric-label { color: var(--muted); font-size: 0.82rem; }
+    .metric-val { font-size: 1.7rem; font-weight: 700; margin-top: 4px; }
+    .progress-track { width: 100%; height: 8px; background: #21262d; border-radius: 999px; margin-top: 8px; overflow: hidden; }
+    .progress-fill { height: 100%; width: 100%; background: var(--green); transition: width 0.3s, background 0.3s; }
+    .badge { font-size: 1.25rem; font-weight: 700; margin-top: 6px; }
+    .safe { color: var(--green); }
+    .caution { color: var(--orange); }
+    .risk { color: var(--accent); }
+
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .table-wrap { max-height: 260px; overflow-y: auto; }
+    .bar-row { margin-bottom: 10px; }
+    .bar-head { display: flex; justify-content: space-between; font-size: 0.82rem; margin-bottom: 4px; }
+    .bar-bg { background: #21262d; height: 10px; border-radius: 6px; overflow: hidden; }
+    .bar-fg { background: var(--accent); height: 100%; border-radius: 6px; }
+
+    .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
+    .snap-card { background: #0d1117; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .snap-card img { width: 100%; display: block; }
+    .snap-meta { padding: 8px 10px; font-size: 0.78rem; color: var(--muted); }
+    .snap-meta strong { color: var(--text); display: block; margin-bottom: 2px; }
+    select { background: #21262d; color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>🛡️ EdgeVision: Live Edge AI DMS & ADAS</h1>
+      <div class="subtitle">Browser-native Driver Monitoring (MediaPipe), Ego-Lane ADAS (TensorFlow.js), Voice Alerts & Telematics</div>
+    </div>
+    <div class="controls">
+      <button id="toggleVoiceBtn">🔊 Voice Alerts: ON</button>
+      <button id="exportCsvBtn">⬇️ Export CSV</button>
+      <button id="clearBtn" class="danger">🗑️ Clear Logs</button>
+    </div>
+  </header>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2>
+        <span>👁️ In-Cabin Driver Monitoring (DMS)</span>
+        <span id="dmsStatus" class="status-pill">Idle</span>
+      </h2>
+      <div class="canvas-wrap">
+        <video id="dmsVideo" autoplay playsinline muted style="display:none;"></video>
+        <canvas id="dmsCanvas" width="640" height="480"></canvas>
+      </div>
+      <div class="controls" style="margin-top:12px;">
+        <button id="dmsBtn" class="primary">▶️ Start Webcam DMS</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>
+        <span>🚗 Out-Cabin Road Awareness (ADAS)</span>
+        <span id="adasStatus" class="status-pill">Idle</span>
+      </h2>
+      <div class="canvas-wrap">
+        <video id="adasVideo" playsinline muted loop crossorigin="anonymous" style="display:none;"></video>
+        <canvas id="adasCanvas" width="640" height="480"></canvas>
+      </div>
+      <div class="controls" style="margin-top:12px;">
+        <button id="adasDemoBtn" class="primary">▶️ Run Demo Video</button>
+        <label class="file-label" for="adasFile">📁 Upload Dashcam Video</label>
+        <input type="file" id="adasFile" accept="video/*" />
+        <button id="adasStopBtn">⏹️ Stop ADAS</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-4">
+    <div class="card">
+      <div class="metric-label">🏆 Driver Safety Score</div>
+      <div id="scoreVal" class="metric-val">100 / 100</div>
+      <div class="progress-track"><div id="scoreBar" class="progress-fill"></div></div>
+    </div>
+    <div class="card">
+      <div class="metric-label">🚦 Current Risk Level</div>
+      <div id="riskBadge" class="badge safe">● SAFE</div>
+    </div>
+    <div class="card">
+      <div class="metric-label">😴 Fatigue & Inattention</div>
+      <div id="dmsCount" class="metric-val">0</div>
+    </div>
+    <div class="card">
+      <div class="metric-label">🚗 Forward Collision Warnings</div>
+      <div id="adasCount" class="metric-val">0</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <h2><span>📊 Violations by Type</span></h2>
+      <div id="chartBox" style="color:var(--muted); font-size:0.88rem;">No safety violations recorded yet.</div>
+    </div>
+    <div class="card">
+      <h2>
+        <span>📋 Live Telematics Event Log</span>
+        <select id="eventFilter">
+          <option value="ALL">ALL</option>
+          <option value="DRIVER_DROWSINESS">DRIVER_DROWSINESS</option>
+          <option value="DRIVER_YAWN">DRIVER_YAWN</option>
+          <option value="DRIVER_DISTRACTION">DRIVER_DISTRACTION</option>
+          <option value="FORWARD_COLLISION_HAZARD">FORWARD_COLLISION_HAZARD</option>
+        </select>
+      </h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Timestamp</th><th>Event</th><th>Details</th></tr></thead>
+          <tbody id="logBody"><tr><td colspan="3" style="color:var(--muted);">Start DMS or ADAS to log live events...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span>📸 Incident Snapshot Gallery</span><span id="snapCount" class="status-pill">0 snapshots</span></h2>
+    <div id="gallery" class="gallery">
+      <div style="color:var(--muted); font-size:0.88rem;">Triggered alerts automatically capture annotated JPEG frames here.</div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+  import { FaceLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+  const logs = [];
+  let voiceEnabled = true;
+  const COOLDOWN_MS = 3500;
+  const lastAlertTime = { drowsy: 0, yawn: 0, distracted: 0, collision: 0 };
+  const WEIGHTS = {
+    DRIVER_DROWSINESS: 10,
+    FORWARD_COLLISION_HAZARD: 8,
+    DRIVER_YAWN: 5,
+    DRIVER_DISTRACTION: 6
+  };
+
+  function speak(text) {
+    if (!voiceEnabled || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.1;
+    window.speechSynthesis.speak(u);
+  }
+
+  function recordAlert(eventType, details, canvasEl, speechText) {
+    const timestamp = new Date().toLocaleString();
+    const snapshot = canvasEl ? canvasEl.toDataURL("image/jpeg", 0.78) : "";
+    logs.unshift({ timestamp, eventType, details, snapshot });
+    speak(speechText);
+    renderDashboard();
+  }
+
+  function renderDashboard() {
+    const penalty = logs.reduce((acc, row) => acc + (WEIGHTS[row.eventType] || 5), 0);
+    const score = Math.max(0, 100 - penalty);
+    document.getElementById("scoreVal").textContent = `${score} / 100`;
+
+    const bar = document.getElementById("scoreBar");
+    bar.style.width = `${score}%`;
+    const badge = document.getElementById("riskBadge");
+    if (score >= 80) {
+      bar.style.background = "var(--green)";
+      badge.className = "badge safe";
+      badge.textContent = "● SAFE";
+    } else if (score >= 50) {
+      bar.style.background = "var(--orange)";
+      badge.className = "badge caution";
+      badge.textContent = "● CAUTION";
+    } else {
+      bar.style.background = "var(--accent)";
+      badge.className = "badge risk";
+      badge.textContent = "● HIGH RISK";
+    }
+
+    const dmsEvents = logs.filter(l => l.eventType !== "FORWARD_COLLISION_HAZARD").length;
+    const adasEvents = logs.filter(l => l.eventType === "FORWARD_COLLISION_HAZARD").length;
+    document.getElementById("dmsCount").textContent = dmsEvents;
+    document.getElementById("adasCount").textContent = adasEvents;
+
+    const counts = {};
+    logs.forEach(l => counts[l.eventType] = (counts[l.eventType] || 0) + 1);
+    const chartBox = document.getElementById("chartBox");
+    const entries = Object.entries(counts);
+    if (!entries.length) {
+      chartBox.innerHTML = `<span style="color:var(--muted);">No safety violations recorded yet.</span>`;
+    } else {
+      const maxVal = Math.max(...entries.map(e => e[1]));
+      chartBox.innerHTML = entries.map(([k, v]) => `
+        <div class="bar-row">
+          <div class="bar-head"><span>${k}</span><strong>${v}</strong></div>
+          <div class="bar-bg"><div class="bar-fg" style="width:${(v / maxVal) * 100}%"></div></div>
+        </div>
+      `).join("");
+    }
+
+    const filter = document.getElementById("eventFilter").value;
+    const filtered = filter === "ALL" ? logs : logs.filter(l => l.eventType === filter);
+    const tbody = document.getElementById("logBody");
+    tbody.innerHTML = filtered.length
+      ? filtered.slice(0, 50).map(l => `<tr><td>${l.timestamp}</td><td><strong>${l.eventType}</strong></td><td>${l.details}</td></tr>`).join("")
+      : `<tr><td colspan="3" style="color:var(--muted);">No events match this filter.</td></tr>`;
+
+    const gallery = document.getElementById("gallery");
+    const snaps = filtered.filter(l => l.snapshot).slice(0, 9);
+    document.getElementById("snapCount").textContent = `${snaps.length} snapshots`;
+    gallery.innerHTML = snaps.length
+      ? snaps.map(l => `
+          <div class="snap-card">
+            <img src="${l.snapshot}" alt="${l.eventType}" />
+            <div class="snap-meta">
+              <strong>${l.eventType}</strong>
+              <div>${l.timestamp}</div>
+              <div>${l.details}</div>
+            </div>
+          </div>
+        `).join("")
+      : `<div style="color:var(--muted); font-size:0.88rem;">No snapshots captured yet for this filter.</div>`;
+  }
+
+  let faceLandmarker = null;
+  let dmsRunning = false;
+  let dmsStream = null;
+  let closedFrames = 0, yawnFrames = 0, distractedFrames = 0;
+
+  const dmsVideo = document.getElementById("dmsVideo");
+  const dmsCanvas = document.getElementById("dmsCanvas");
+  const dmsCtx = dmsCanvas.getContext("2d");
+  const LEFT_EYE = [33, 160, 158, 133, 153, 144];
+  const RIGHT_EYE = [362, 385, 387, 263, 373, 380];
+
+  const dist2D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const calcEAR = (eye, lm) => (dist2D(lm[eye[1]], lm[eye[5]]) + dist2D(lm[eye[2]], lm[eye[4]])) / (2 * dist2D(lm[eye[0]], lm[eye[3]]) + 1e-6);
+  const calcMAR = (lm, w, h) => {
+    const v = Math.hypot((lm[13].x - lm[14].x) * w, (lm[13].y - lm[14].y) * h);
+    const hz = Math.hypot((lm[78].x - lm[308].x) * w, (lm[78].y - lm[308].y) * h);
+    return v / (hz + 1e-6);
+  };
+  function getHeadStatus(lm) {
+    const yaw = (lm[1].x - lm[234].x) / (Math.abs(lm[454].x - lm[234].x) + 1e-6);
+    const pitch = (lm[1].y - lm[10].y) / (Math.abs(lm[152].y - lm[10].y) + 1e-6);
+    if (yaw < 0.28 || yaw > 0.72) return "LOOKING_AWAY";
+    if (pitch > 0.72) return "LOOKING_DOWN";
+    return "FORWARD";
+  }
+
+  async function initFaceLandmarker() {
+    if (faceLandmarker) return;
+    document.getElementById("dmsStatus").textContent = "Loading MediaPipe...";
+    const fileset = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    faceLandmarker = await FaceLandmarker.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+        delegate: "GPU"
+      },
+      runningMode: "VIDEO",
+      numFaces: 1
+    });
+  }
+
+  async function dmsLoop() {
+    if (!dmsRunning) return;
+    if (dmsVideo.readyState >= 2) {
+      dmsCtx.drawImage(dmsVideo, 0, 0, 640, 480);
+      const res = faceLandmarker.detectForVideo(dmsVideo, performance.now());
+      const now = Date.now();
+
+      if (res.faceLandmarks && res.faceLandmarks.length > 0) {
+        const lm = res.faceLandmarks[0];
+        const ear = (calcEAR(LEFT_EYE, lm) + calcEAR(RIGHT_EYE, lm)) / 2;
+        const mar = calcMAR(lm, 640, 480);
+        const head = getHeadStatus(lm);
+
+        closedFrames = ear < 0.22 ? closedFrames + 1 : 0;
+        yawnFrames = mar > 0.60 ? yawnFrames + 1 : 0;
+        distractedFrames = head !== "FORWARD" ? distractedFrames + 1 : 0;
+
+        dmsCtx.font = "bold 20px sans-serif";
+        dmsCtx.fillStyle = "#ffff00";
+        dmsCtx.fillText(`EAR: ${ear.toFixed(2)}`, 18, 34);
+        dmsCtx.fillText(`MAR: ${mar.toFixed(2)}`, 18, 62);
+        dmsCtx.fillStyle = head === "FORWARD" ? "#00ff66" : "#ff3b3b";
+        dmsCtx.fillText(`Head: ${head}`, 18, 90);
+
+        let alertY = 135;
+        if (closedFrames >= 15) {
+          dmsCtx.font = "bold 28px sans-serif";
+          dmsCtx.fillStyle = "#ff2e2e";
+          dmsCtx.fillText("DROWSY!", 18, alertY);
+          alertY += 38;
+          if (now - lastAlertTime.drowsy > COOLDOWN_MS) {
+            lastAlertTime.drowsy = now;
+            recordAlert("DRIVER_DROWSINESS", `Critical fatigue detected (EAR: ${ear.toFixed(2)})`, dmsCanvas, "Warning! Driver Drowsy!");
+          }
+        }
+        if (yawnFrames >= 15) {
+          dmsCtx.font = "bold 24px sans-serif";
+          dmsCtx.fillStyle = "#ffa500";
+          dmsCtx.fillText("YAWN DETECTED!", 18, alertY);
+          alertY += 36;
+          if (now - lastAlertTime.yawn > COOLDOWN_MS) {
+            lastAlertTime.yawn = now;
+            recordAlert("DRIVER_YAWN", `Repeated yawning detected (MAR: ${mar.toFixed(2)})`, dmsCanvas, "Warning! Fatigue signs detected.");
+          }
+        }
+        if (distractedFrames >= 25) {
+          dmsCtx.font = "bold 24px sans-serif";
+          dmsCtx.fillStyle = "#ff2e2e";
+          dmsCtx.fillText(`DISTRACTED (${head})!`, 18, alertY);
+          if (now - lastAlertTime.distracted > COOLDOWN_MS) {
+            lastAlertTime.distracted = now;
+            const reason = head.toLowerCase().replace("_", " ");
+            recordAlert("DRIVER_DISTRACTION", `Driver ${reason} from road`, dmsCanvas, "Alert! Keep your eyes on the road!");
+          }
+        }
+      } else {
+        closedFrames = yawnFrames = distractedFrames = 0;
+      }
+    }
+    requestAnimationFrame(dmsLoop);
+  }
+
+  document.getElementById("dmsBtn").addEventListener("click", async () => {
+    const btn = document.getElementById("dmsBtn");
+    if (dmsRunning) {
+      dmsRunning = false;
+      if (dmsStream) dmsStream.getTracks().forEach(t => t.stop());
+      btn.textContent = "▶️ Start Webcam DMS";
+      document.getElementById("dmsStatus").textContent = "Stopped";
+      return;
+    }
+    try {
+      await initFaceLandmarker();
+      dmsStream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
+      dmsVideo.srcObject = dmsStream;
+      await dmsVideo.play();
+      dmsRunning = true;
+      btn.textContent = "⏹️ Stop Webcam DMS";
+      document.getElementById("dmsStatus").textContent = "Live";
+      dmsLoop();
+    } catch (err) {
+      document.getElementById("dmsStatus").textContent = "Camera Error";
+      alert("Could not start webcam: " + err.message);
+    }
+  });
+
+  let cocoModel = null;
+  let adasRunning = false;
+  const adasVideo = document.getElementById("adasVideo");
+  const adasCanvas = document.getElementById("adasCanvas");
+  const adasCtx = adasCanvas.getContext("2d");
+  const offCanvas = document.createElement("canvas");
+  offCanvas.width = 640; offCanvas.height = 480;
+  const offCtx = offCanvas.getContext("2d");
+
+  const ROI_POLY = [[80, 480], [240, 260], [400, 260], [560, 480]];
+  const VEHICLE_CLASSES = new Set(["person", "car", "motorcycle", "bus", "truck"]);
+  const areaHistory = [];
+
+  function pointInPolygon(x, y, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      const intersect = ((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-6) + xi);
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  }
+
+  async function startAdas(srcUrl) {
+    adasRunning = false;
+    document.getElementById("adasStatus").textContent = "Loading Detector...";
+    if (!cocoModel) cocoModel = await cocoSsd.load();
+    adasVideo.src = srcUrl;
+    await adasVideo.play();
+    areaHistory.length = 0;
+    adasRunning = true;
+    document.getElementById("adasStatus").textContent = "Live";
+    adasLoop();
+  }
+
+  async function adasLoop() {
+    if (!adasRunning) return;
+    if (adasVideo.readyState >= 2) {
+      offCtx.drawImage(adasVideo, 0, 0, 640, 480);
+      const preds = await cocoModel.detect(offCanvas);
+      adasCtx.drawImage(offCanvas, 0, 0, 640, 480);
+
+      let maxInLaneArea = 0;
+      for (const p of preds) {
+        if (!VEHICLE_CLASSES.has(p.class) || p.score < 0.45) continue;
+        const [x, y, w, h] = p.bbox;
+        const cx = x + w / 2, cy = y + h;
+        const area = w * h;
+        const inLane = pointInPolygon(cx, cy, ROI_POLY);
+
+        adasCtx.strokeStyle = inLane ? "#ff3b3b" : "#58a6ff";
+        adasCtx.lineWidth = 2;
+        adasCtx.strokeRect(x, y, w, h);
+        adasCtx.fillStyle = inLane ? "#ff3b3b" : "#58a6ff";
+        adasCtx.font = "bold 14px sans-serif";
+        adasCtx.fillText(`${p.class} ${(p.score * 100).toFixed(0)}%`, x, Math.max(16, y - 5));
+
+        adasCtx.beginPath();
+        adasCtx.arc(cx, cy, inLane ? 6 : 4, 0, Math.PI * 2);
+        adasCtx.fillStyle = inLane ? "#ff2e2e" : "#b4b4b4";
+        adasCtx.fill();
+
+        if (inLane && area > maxInLaneArea) maxInLaneArea = area;
+      }
+
+      let hazard = false, reason = "", closureRate = 0;
+      if (maxInLaneArea > 0) {
+        areaHistory.push(maxInLaneArea);
+        if (areaHistory.length > 6) areaHistory.shift();
+        if (areaHistory.length >= 4 && areaHistory[0] >= 7000) {
+          closureRate = (maxInLaneArea - areaHistory[0]) / areaHistory[0];
+        }
+        if (maxInLaneArea > 18000) {
+          hazard = true;
+          reason = `Vehicle too close in ego-lane (area: ${Math.round(maxInLaneArea)})`;
+        } else if (maxInLaneArea >= 7000 && closureRate >= 0.25) {
+          hazard = true;
+          reason = `Rapid approach detected in ego-lane (+${Math.round(closureRate * 100)}% closure)`;
+        }
+      } else {
+        areaHistory.length = 0;
+      }
+
+      adasCtx.beginPath();
+      ROI_POLY.forEach(([px, py], i) => i === 0 ? adasCtx.moveTo(px, py) : adasCtx.lineTo(px, py));
+      adasCtx.closePath();
+      adasCtx.fillStyle = hazard ? "rgba(255, 0, 0, 0.22)" : "rgba(0, 255, 100, 0.18)";
+      adasCtx.fill();
+      adasCtx.strokeStyle = hazard ? "#ff2e2e" : "#00ff66";
+      adasCtx.lineWidth = 2.5;
+      adasCtx.stroke();
+
+      adasCtx.font = "bold 20px sans-serif";
+      adasCtx.fillStyle = hazard ? "#ff2e2e" : "#00ff66";
+      adasCtx.fillText(hazard ? "Ego-Lane: HAZARD" : "Ego-Lane: CLEAR", 18, 34);
+      adasCtx.fillStyle = "#ffff00";
+      adasCtx.font = "bold 17px sans-serif";
+      adasCtx.fillText(`Closure Rate: ${closureRate >= 0 ? "+" : ""}${Math.round(closureRate * 100)}%`, 18, 62);
+
+      if (hazard) {
+        adasCtx.font = "bold 28px sans-serif";
+        adasCtx.fillStyle = "#ff2e2e";
+        adasCtx.fillText(reason.includes("Rapid") ? "RAPID APPROACH!" : "COLLISION WARNING!", 18, 105);
+        const now = Date.now();
+        if (now - lastAlertTime.collision > COOLDOWN_MS) {
+          lastAlertTime.collision = now;
+          recordAlert("FORWARD_COLLISION_HAZARD", reason, adasCanvas, "Warning! Forward Hazard!");
+        }
+      }
+    }
+    requestAnimationFrame(adasLoop);
+  }
+
+  document.getElementById("adasDemoBtn").addEventListener("click", () => {
+    startAdas("./test_video.mp4").catch(() => alert("Demo video not found. Use 'Upload Dashcam Video' to pick a local clip."));
+  });
+  document.getElementById("adasFile").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (file) startAdas(URL.createObjectURL(file));
+  });
+  document.getElementById("adasStopBtn").addEventListener("click", () => {
+    adasRunning = false;
+    adasVideo.pause();
+    document.getElementById("adasStatus").textContent = "Stopped";
+  });
+
+  document.getElementById("eventFilter").addEventListener("change", renderDashboard);
+  document.getElementById("toggleVoiceBtn").addEventListener("click", (e) => {
+    voiceEnabled = !voiceEnabled;
+    e.target.textContent = voiceEnabled ? "🔊 Voice Alerts: ON" : "🔇 Voice Alerts: OFF";
+  });
+  document.getElementById("clearBtn").addEventListener("click", () => {
+    logs.length = 0;
+    renderDashboard();
+  });
+  document.getElementById("exportCsvBtn").addEventListener("click", () => {
+    if (!logs.length) return alert("No events to export yet.");
+    const csv = "timestamp,event_type,details\n" + logs.map(l => `"${l.timestamp}","${l.eventType}","${l.details}"`).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `edgevision_telematics_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  });
+</script>
+</body>
+</html>
