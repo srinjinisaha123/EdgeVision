@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EdgeVision — Live Edge AI DMS & ADAS</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>" />
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
@@ -65,7 +66,7 @@
     }
     .card h2 { margin: 0 0 12px 0; font-size: 1.05rem; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 
-    /* Step 7: Collapsible Live Calibration Drawer */
+    /* Live Calibration Drawer */
     .calib-drawer {
       display: grid;
       grid-template-rows: 0fr;
@@ -129,7 +130,7 @@
     }
     .canvas-wrap canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
 
-    /* Step 3: Dynamic Alert Glows */
+    /* Dynamic Alert Glows */
     .card.state-safe {
       border-color: rgba(46, 160, 67, 0.45);
       box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 0 18px rgba(46, 160, 67, 0.14);
@@ -180,7 +181,7 @@
     .idle-title { font-weight: 700; font-size: 0.98rem; color: var(--text); margin-bottom: 4px; }
     .idle-sub { font-size: 0.82rem; color: var(--muted); max-width: 280px; line-height: 1.4; }
 
-    /* Step 2: Live Animated Status Pills */
+    /* Live Animated Status Pills */
     .status-pill {
       display: inline-flex; align-items: center; gap: 6px;
       font-size: 0.76rem; font-weight: 600; letter-spacing: 0.02em;
@@ -225,7 +226,7 @@
       100% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0); }
     }
 
-    /* Step 4: Automotive Radial Gauge & Balanced KPI Cards */
+    /* Automotive Radial Gauge & Balanced KPI Cards */
     .kpi-card { display: flex; flex-direction: column; justify-content: space-between; }
     .kpi-center { display: flex; flex-direction: column; justify-content: center; flex: 1; padding-top: 6px; }
     .metric-label { color: var(--muted); font-size: 0.82rem; font-weight: 600; }
@@ -251,7 +252,7 @@
     .caution { color: #e3b341; }
     .risk { color: #ff6b6b; }
 
-    /* Step 5: Real-Time Telemetry Graph */
+    /* Real-Time Telemetry Graph */
     .telemetry-card { margin-bottom: 20px; }
     .telemetry-head {
       display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
@@ -277,7 +278,7 @@
       display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px;
     }
 
-    /* Step 6: Timeline Incident Log & Lightbox */
+    /* Timeline Incident Log & Lightbox */
     .timeline-wrap {
       max-height: 310px; overflow-y: auto; padding-right: 4px;
       scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
@@ -399,7 +400,7 @@
     </div>
   </header>
 
-  <!-- Step 7: Live Calibration Drawer -->
+  <!-- Live Calibration Drawer -->
   <div id="calibDrawer" class="calib-drawer" aria-hidden="true">
     <div class="calib-inner">
       <div class="card calib-card">
@@ -557,7 +558,7 @@
     </div>
   </div>
 
-  <!-- Step 5: Real-Time Telemetry Graph -->
+  <!-- Real-Time Telemetry Graph -->
   <div class="card telemetry-card">
     <div class="telemetry-head">
       <h2>📈 Live Signal Telemetry (EAR & Closure Rate)</h2>
@@ -609,7 +610,7 @@
   </div>
 </div>
 
-<!-- Step 6: Snapshot Preview Lightbox -->
+<!-- Snapshot Preview Lightbox -->
 <div id="snapLightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Incident Snapshot Preview">
   <div class="lightbox-panel">
     <img id="lightboxImg" src="" alt="Incident Snapshot" />
@@ -628,7 +629,6 @@
   const ARC_LENGTH = 219.91;
   const lastAlertTime = { drowsy: 0, yawn: 0, distracted: 0, collision: 0 };
 
-  /* Step 7: Live Calibration Config */
   const DEFAULT_CONFIG = {
     earThreshold: 0.22,
     drowsyFrames: 15,
@@ -694,7 +694,7 @@
   const dmsFps = createFpsTracker("dmsStatus");
   const adasFps = createFpsTracker("adasStatus");
 
-  /* Step 6: Snapshot Lightbox */
+  /* Snapshot Lightbox */
   const snapLightbox = document.getElementById("snapLightbox");
   const lightboxImg = document.getElementById("lightboxImg");
   const lightboxCaption = document.getElementById("lightboxCaption");
@@ -728,7 +728,7 @@
   document.getElementById("eventTimeline").addEventListener("click", handleSnapshotClick);
   document.getElementById("gallery").addEventListener("click", handleSnapshotClick);
 
-  /* Step 5: Real-Time Telemetry Chart */
+  /* Real-Time Telemetry Chart */
   const MAX_POINTS = 40;
   let latestEar = null;
   let latestClosure = null;
