@@ -1,7 +1,6 @@
 # EdgeVision: Real-Time Edge AI Telematics, DMS & ADAS 🛡️
 > **Live Web Demo:** [https://edgevision-one.vercel.app](https://edgevision-one.vercel.app) *(Browser-native MediaPipe DMS & TensorFlow.js Ego-Lane ADAS on Vercel — includes a live EAR/Closure telemetry graph, radial safety gauge, timeline incident log, and real-time threshold calibration.)*
-
-**Developer:** Srinjini Saha, Tiyasha Saha, Anurag Debnath, Ananya Shyam| B.Tech CSE (AIML)  
+ 
 **Domain:** Computer Vision, Edge AI, Multithreaded Systems, Real-Time Telematics  
 
 ## 📌 Overview
